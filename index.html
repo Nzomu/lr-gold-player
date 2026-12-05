@@ -73,11 +73,14 @@
             </div>
 
             <div id="offline-storage-section" class="popover-section hidden">
-              <div class="popover-title">スマホ内の保存音声</div>
+              <div class="popover-title">スマホ内の保存音声・単語データ</div>
               <p id="offline-storage-info" class="popover-desc tabular">保存済み: 0トラック</p>
               <div class="popover-actions">
                 <button id="settings-reimport-btn" type="button" class="ghost-btn">音声を追加・再取込</button>
                 <button id="clear-offline-btn" type="button" class="ghost-btn danger-btn">削除</button>
+              </div>
+              <div class="popover-actions">
+                <button id="settings-vocab-import-btn" type="button" class="ghost-btn">単語データを更新 (vocab.json)</button>
               </div>
             </div>
 
@@ -128,6 +131,11 @@
       <p id="import-error-text" class="import-error hidden" role="alert"></p>
     </div>
   </section>
+
+  <div id="mobile-mode-bar" class="mobile-mode-bar hidden" role="tablist" aria-label="表示モード">
+    <button id="mobile-mode-player" class="mobile-mode-btn active" type="button" data-mobile-mode="player">音声プレイヤー</button>
+    <button id="mobile-mode-quiz" class="mobile-mode-btn" type="button" data-mobile-mode="quiz">記憶チェック</button>
+  </div>
 
   <main id="workspace-main" class="workspace">
     <!-- Left Column: Now Playing Deck -->
@@ -351,6 +359,9 @@
           <button id="tab-bookmarks" class="tab-btn" type="button" role="tab" aria-selected="false">
             付箋メモ <span id="tab-bookmarks-count" class="tab-count tabular">0</span>
           </button>
+          <button id="tab-quiz" class="tab-btn" type="button" role="tab" aria-selected="false">
+            記憶チェック <span id="tab-quiz-badge" class="tab-count tabular">0%</span>
+          </button>
         </div>
 
         <!-- Tracks Tab -->
@@ -377,6 +388,143 @@
             <span class="bookmark-hint">クリックで該当箇所を再生</span>
           </div>
           <div id="bookmark-list" class="bookmark-list"></div>
+        </div>
+
+        <!-- Memory Check (Quiz) Tab -->
+        <div id="view-quiz" class="tab-view hidden">
+          <input id="vocab-file-input" type="file" accept=".json,.zip,application/json,application/zip" hidden>
+
+          <div id="quiz-empty-vocab" class="quiz-empty-card hidden">
+            <h3>単語データがまだ取り込まれていません</h3>
+            <p>PCのスマホ転送ページからダウンロードした <strong>vocab.json</strong> を選択すると、全単語・イディオムの記憶チェックと苦手連続再生が使えます。</p>
+            <button id="quiz-vocab-import-btn" type="button" class="primary-import-btn">単語データ（vocab.json）を取り込む</button>
+          </div>
+
+          <div id="quiz-workspace" class="quiz-workspace hidden">
+            <div class="quiz-mastery-bar">
+              <div class="quiz-mastery-head tabular">
+                <span id="quiz-mastery-text">覚えた 0 / 0 (0%)</span>
+                <span id="quiz-counts-sub">まだ 0 ・ 未 0</span>
+              </div>
+              <div class="quiz-progress-track">
+                <div id="quiz-mastery-fill" class="quiz-progress-fill"></div>
+              </div>
+            </div>
+
+            <div class="quiz-toolbar">
+              <div class="seg-group" id="quiz-subview-group">
+                <button type="button" class="seg-btn active" data-subview="test">テスト</button>
+                <button type="button" class="seg-btn" data-subview="list">一覧</button>
+              </div>
+              <select id="quiz-scope-select" class="select-input quiz-select" aria-label="出題範囲">
+                <option value="all">全範囲</option>
+                <option value="600点">600点レベル</option>
+                <option value="730点">730点レベル</option>
+                <option value="860点">860点レベル</option>
+                <option value="990点">990点レベル</option>
+                <option value="補足">補足 (Supplement)</option>
+              </select>
+              <select id="quiz-status-select" class="select-input quiz-select" aria-label="対象状態">
+                <option value="todo">未チェック＋まだ</option>
+                <option value="review">まだ（要復習）のみ</option>
+                <option value="all">すべて</option>
+                <option value="known">覚えたのみ</option>
+              </select>
+            </div>
+
+            <!-- Test Subview -->
+            <div id="quiz-test-pane" class="quiz-test-pane">
+              <div class="quiz-options-row">
+                <div class="seg-group" id="quiz-direction-group">
+                  <button type="button" class="seg-btn active" data-dir="en2ja">英→日</button>
+                  <button type="button" class="seg-btn" data-dir="ja2en">日→英</button>
+                </div>
+                <div class="quiz-toggles">
+                  <button id="quiz-toggle-autoplay" type="button" class="toggle-pill active" aria-pressed="true">自動再生</button>
+                  <button id="quiz-toggle-hide" type="button" class="toggle-pill" aria-pressed="false">耳だけ</button>
+                  <button id="quiz-toggle-shuffle" type="button" class="toggle-pill" aria-pressed="false">シャッフル</button>
+                </div>
+              </div>
+
+              <div class="quiz-drill-bar">
+                <span id="quiz-queue-pos" class="quiz-queue-pos tabular">0 / 0</span>
+                <button id="quiz-weak-drill-btn" type="button" class="drill-btn">「まだ」だけ連続再生</button>
+              </div>
+
+              <div id="quiz-card" class="quiz-card">
+                <div class="quiz-card-head">
+                  <div class="quiz-card-badges">
+                    <span id="quiz-card-no" class="track-pill tabular">001</span>
+                    <span id="quiz-card-section" class="level-pill">600点レベル</span>
+                    <span id="quiz-card-status" class="quiz-status-badge">未チェック</span>
+                  </div>
+                  <button id="quiz-card-edit-btn" type="button" class="track-edit-btn" title="文字起こしを修正" aria-label="文字起こしを修正">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
+                  </button>
+                </div>
+
+                <div id="quiz-edit-form" class="quiz-edit-form hidden">
+                  <label class="quiz-edit-label">英語
+                    <input id="quiz-edit-en" type="text" class="quiz-edit-input">
+                  </label>
+                  <label class="quiz-edit-label">日本語
+                    <input id="quiz-edit-ja" type="text" class="quiz-edit-input">
+                  </label>
+                  <label class="quiz-edit-label">英語フレーズ
+                    <input id="quiz-edit-phrase-en" type="text" class="quiz-edit-input">
+                  </label>
+                  <div class="quiz-edit-actions">
+                    <button id="quiz-edit-save" type="button" class="quick-memo-save">保存</button>
+                    <button id="quiz-edit-cancel" type="button" class="ghost-btn">キャンセル</button>
+                  </div>
+                </div>
+
+                <div id="quiz-prompt-box" class="quiz-prompt-box">
+                  <div id="quiz-prompt-main" class="quiz-prompt-main">anyway</div>
+                  <div id="quiz-prompt-sub" class="quiz-prompt-sub">Let's try anyway.</div>
+                </div>
+
+                <div id="quiz-reveal-wrap" class="quiz-reveal-wrap">
+                  <button id="quiz-reveal-btn" type="button" class="quiz-reveal-btn">答えを見る</button>
+                </div>
+
+                <div id="quiz-answer-box" class="quiz-answer-box hidden">
+                  <div id="quiz-answer-main" class="quiz-answer-main">とにかくやってみよう</div>
+                  <div id="quiz-answer-sub" class="quiz-answer-sub"></div>
+                </div>
+
+                <div class="quiz-audio-row">
+                  <button id="quiz-undo-btn" type="button" class="ghost-btn" disabled>1つ戻る</button>
+                  <button id="quiz-replay-btn" type="button" class="ghost-btn">もう一度聞く</button>
+                  <button id="quiz-phrase-btn" type="button" class="ghost-btn">全体フレーズ</button>
+                </div>
+
+                <div class="quiz-judge-row">
+                  <button id="quiz-mark-review-btn" type="button" class="judge-btn judge-review">まだ（要復習）</button>
+                  <button id="quiz-mark-known-btn" type="button" class="judge-btn judge-known">覚えた</button>
+                </div>
+              </div>
+
+              <div id="quiz-done-empty" class="empty-state hidden">
+                <p id="quiz-done-msg">この条件の単語はありません。</p>
+                <div class="quiz-done-actions">
+                  <button id="quiz-reset-filter-btn" type="button" class="ghost-btn">対象を「すべて」にする</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- List Subview -->
+            <div id="quiz-list-pane" class="quiz-list-pane hidden">
+              <div class="quiz-search-bar">
+                <input id="quiz-search-input" type="search" class="quiz-search-input" placeholder="番号・英語・日本語で検索...">
+                <span id="quiz-list-count" class="quiz-list-count tabular">0件</span>
+              </div>
+              <div id="quiz-word-list" class="quiz-word-list"></div>
+              <div id="quiz-list-more-wrap" class="quiz-list-more-wrap hidden">
+                <button id="quiz-list-more" type="button" class="ghost-btn">さらに表示</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </section>

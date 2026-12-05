@@ -25,10 +25,22 @@
     tracks: {}, // { [id]: { position, playCount, completed, customTitle } }
     bookmarks: [], // [{ id, trackId, time, memo, createdAt }]
     loops: [], // [{ id, trackId, a, b, memo }]
+    vocabStatus: {}, // { [itemId]: { status: "known" | "review", seen, wrong, updatedAt } }
+    vocabEdits: {}, // { [itemId]: { en, ja, phraseEn, phraseJa } }
+    quizPrefs: {
+      subview: "test",
+      scope: "all",
+      statusFilter: "todo",
+      direction: "en2ja",
+      autoPlay: true,
+      hidePromptText: false,
+      shuffle: false,
+    },
   });
 
   let appMode = "offline"; // "server" | "offline"
   let library = { album: "", artist: "", hasCover: false, coverBlob: null, tracks: [] };
+  let vocabData = null; // { version, tracks, items }
   let state = defaultState();
 
   // Ephemeral runtime playback state
@@ -61,6 +73,19 @@
   let sleepEndsAt = 0;
   let sleepIntervalId = null;
 
+  // Memory Check (Quiz) & Clip Playback runtime
+  let activeClipEnd = null;
+  let clipRafId = null;
+  let clipPlaySeq = 0;
+  let weakDrillActive = false;
+  let weakDrillTimer = null;
+  let quizQueue = [];
+  let quizIdx = 0;
+  let quizRevealed = false;
+  let quizUndoStack = [];
+  let quizListLimit = 80;
+  let activeTabName = "tracks";
+
   const audio = document.getElementById("audio-el");
 
   // DOM References
@@ -82,6 +107,7 @@
     offlineStorageInfo: document.getElementById("offline-storage-info"),
     settingsReimportBtn: document.getElementById("settings-reimport-btn"),
     clearOfflineBtn: document.getElementById("clear-offline-btn"),
+    settingsVocabImportBtn: document.getElementById("settings-vocab-import-btn"),
     exportStateBtn: document.getElementById("export-state-btn"),
     importStateBtn: document.getElementById("import-state-btn"),
     importStateInput: document.getElementById("import-state-input"),
@@ -94,6 +120,9 @@
     importProgressBar: document.getElementById("import-progress-bar"),
     importProgressText: document.getElementById("import-progress-text"),
     importErrorText: document.getElementById("import-error-text"),
+    mobileModeBar: document.getElementById("mobile-mode-bar"),
+    mobileModePlayer: document.getElementById("mobile-mode-player"),
+    mobileModeQuiz: document.getElementById("mobile-mode-quiz"),
     workspaceMain: document.getElementById("workspace-main"),
 
     nowTrackNo: document.getElementById("now-track-no"),
@@ -156,14 +185,68 @@
 
     tabTracks: document.getElementById("tab-tracks"),
     tabBookmarks: document.getElementById("tab-bookmarks"),
+    tabQuiz: document.getElementById("tab-quiz"),
     tabTracksCount: document.getElementById("tab-tracks-count"),
     tabBookmarksCount: document.getElementById("tab-bookmarks-count"),
+    tabQuizBadge: document.getElementById("tab-quiz-badge"),
     viewTracks: document.getElementById("view-tracks"),
     viewBookmarks: document.getElementById("view-bookmarks"),
+    viewQuiz: document.getElementById("view-quiz"),
     filterChips: document.getElementById("filter-chips"),
     trackList: document.getElementById("track-list"),
     bookmarkScopeGroup: document.getElementById("bookmark-scope-group"),
     bookmarkList: document.getElementById("bookmark-list"),
+
+    vocabFileInput: document.getElementById("vocab-file-input"),
+    quizEmptyVocab: document.getElementById("quiz-empty-vocab"),
+    quizVocabImportBtn: document.getElementById("quiz-vocab-import-btn"),
+    quizWorkspace: document.getElementById("quiz-workspace"),
+    quizMasteryText: document.getElementById("quiz-mastery-text"),
+    quizCountsSub: document.getElementById("quiz-counts-sub"),
+    quizMasteryFill: document.getElementById("quiz-mastery-fill"),
+    quizSubviewGroup: document.getElementById("quiz-subview-group"),
+    quizScopeSelect: document.getElementById("quiz-scope-select"),
+    quizStatusSelect: document.getElementById("quiz-status-select"),
+    quizTestPane: document.getElementById("quiz-test-pane"),
+    quizDirectionGroup: document.getElementById("quiz-direction-group"),
+    quizToggleAutoplay: document.getElementById("quiz-toggle-autoplay"),
+    quizToggleHide: document.getElementById("quiz-toggle-hide"),
+    quizToggleShuffle: document.getElementById("quiz-toggle-shuffle"),
+    quizQueuePos: document.getElementById("quiz-queue-pos"),
+    quizWeakDrillBtn: document.getElementById("quiz-weak-drill-btn"),
+    quizCard: document.getElementById("quiz-card"),
+    quizCardNo: document.getElementById("quiz-card-no"),
+    quizCardSection: document.getElementById("quiz-card-section"),
+    quizCardStatus: document.getElementById("quiz-card-status"),
+    quizCardEditBtn: document.getElementById("quiz-card-edit-btn"),
+    quizEditForm: document.getElementById("quiz-edit-form"),
+    quizEditEn: document.getElementById("quiz-edit-en"),
+    quizEditJa: document.getElementById("quiz-edit-ja"),
+    quizEditPhraseEn: document.getElementById("quiz-edit-phrase-en"),
+    quizEditSave: document.getElementById("quiz-edit-save"),
+    quizEditCancel: document.getElementById("quiz-edit-cancel"),
+    quizPromptBox: document.getElementById("quiz-prompt-box"),
+    quizPromptMain: document.getElementById("quiz-prompt-main"),
+    quizPromptSub: document.getElementById("quiz-prompt-sub"),
+    quizRevealWrap: document.getElementById("quiz-reveal-wrap"),
+    quizRevealBtn: document.getElementById("quiz-reveal-btn"),
+    quizAnswerBox: document.getElementById("quiz-answer-box"),
+    quizAnswerMain: document.getElementById("quiz-answer-main"),
+    quizAnswerSub: document.getElementById("quiz-answer-sub"),
+    quizUndoBtn: document.getElementById("quiz-undo-btn"),
+    quizReplayBtn: document.getElementById("quiz-replay-btn"),
+    quizPhraseBtn: document.getElementById("quiz-phrase-btn"),
+    quizMarkReviewBtn: document.getElementById("quiz-mark-review-btn"),
+    quizMarkKnownBtn: document.getElementById("quiz-mark-known-btn"),
+    quizDoneEmpty: document.getElementById("quiz-done-empty"),
+    quizDoneMsg: document.getElementById("quiz-done-msg"),
+    quizResetFilterBtn: document.getElementById("quiz-reset-filter-btn"),
+    quizListPane: document.getElementById("quiz-list-pane"),
+    quizSearchInput: document.getElementById("quiz-search-input"),
+    quizListCount: document.getElementById("quiz-list-count"),
+    quizWordList: document.getElementById("quiz-word-list"),
+    quizListMoreWrap: document.getElementById("quiz-list-more-wrap"),
+    quizListMore: document.getElementById("quiz-list-more"),
   };
 
   function uid() {
@@ -281,6 +364,12 @@
       tracks: raw.tracks && typeof raw.tracks === "object" ? raw.tracks : {},
       bookmarks: Array.isArray(raw.bookmarks) ? raw.bookmarks : [],
       loops: Array.isArray(raw.loops) ? raw.loops : [],
+      vocabStatus: raw.vocabStatus && typeof raw.vocabStatus === "object" ? raw.vocabStatus : {},
+      vocabEdits: raw.vocabEdits && typeof raw.vocabEdits === "object" ? raw.vocabEdits : {},
+      quizPrefs: {
+        ...base.quizPrefs,
+        ...(raw.quizPrefs && typeof raw.quizPrefs === "object" ? raw.quizPrefs : {}),
+      },
     };
   }
 
@@ -909,6 +998,8 @@
   function setupScrubberEvents() {
     el.scrubber.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 && e.pointerType === "mouse") return;
+      stopWeakDrill();
+      stopClipWatcher();
       el.scrubber.setPointerCapture(e.pointerId);
       isScrubbing = true;
       el.scrubber.classList.add("is-scrubbing");
@@ -1039,6 +1130,8 @@
       numBtn.textContent = isActive && !audio.paused ? "▶" : String(track.trackNo).padStart(2, "0");
       numBtn.title = "再生";
       numBtn.addEventListener("click", () => {
+        stopWeakDrill();
+        stopClipWatcher();
         if (isActive) {
           togglePlayPause();
         } else {
@@ -1050,6 +1143,8 @@
       main.className = "track-main";
       main.addEventListener("click", (e) => {
         if (e.target.closest(".track-edit-btn") || e.target.closest(".track-title-input")) return;
+        stopWeakDrill();
+        stopClipWatcher();
         if (isActive) {
           togglePlayPause();
         } else {
@@ -1243,12 +1338,468 @@
     renderTrackList();
     renderBookmarks();
     renderSettings();
+    renderQuizAll();
   }
 
   function showImportView(show) {
     el.importView.classList.toggle("hidden", !show);
     el.workspaceMain.classList.toggle("hidden", show);
+    el.mobileModeBar.classList.toggle("hidden", show);
     el.iosHomeTip.classList.toggle("hidden", !(isIOS && !isStandalone));
+  }
+
+  // --- Memory Check (Quiz) & Clip Playback ---
+
+  function stopClipWatcher() {
+    if (clipRafId !== null) {
+      cancelAnimationFrame(clipRafId);
+      clipRafId = null;
+    }
+    activeClipEnd = null;
+  }
+
+  function stopWeakDrill() {
+    weakDrillActive = false;
+    clearTimeout(weakDrillTimer);
+    weakDrillTimer = null;
+    stopClipWatcher();
+    if (el.quizWeakDrillBtn) {
+      el.quizWeakDrillBtn.classList.remove("is-active");
+      el.quizWeakDrillBtn.textContent = "「まだ」だけ連続再生";
+    }
+  }
+
+  function startClipWatcher(endTime, onDone) {
+    stopClipWatcher();
+    activeClipEnd = endTime;
+    const mySeq = clipPlaySeq;
+    const tick = () => {
+      if (mySeq !== clipPlaySeq || activeClipEnd === null) return;
+      if (!audio.paused && audio.currentTime >= activeClipEnd) {
+        audio.pause();
+        stopClipWatcher();
+        if (onDone) onDone();
+        return;
+      }
+      if (!audio.paused) {
+        clipRafId = requestAnimationFrame(tick);
+      }
+    };
+    clipRafId = requestAnimationFrame(tick);
+  }
+
+  function getClipBounds(item, mode) {
+    const start = Number(item.start) || 0;
+    const end = Number(item.end) || (start + 4);
+    if (mode === "full") return [start, end];
+    const dir = state.quizPrefs.direction;
+    const effective = mode === "prompt" ? (dir === "ja2en" ? "ja" : "en")
+      : mode === "answer" ? (dir === "ja2en" ? "en" : "ja")
+      : mode;
+
+    if (effective === "ja" && Number(item.jaEnd) > Number(item.jaStart)) {
+      return [Math.max(0, item.jaStart - 0.06), item.jaEnd + 0.12];
+    }
+    if (effective === "en" && Number(item.enEnd) > Number(item.enStart)) {
+      return [Math.max(0, item.enStart - 0.06), item.enEnd + 0.14];
+    }
+    return [start, end];
+  }
+
+  async function playVocabClip(item, mode = "prompt", onDone = null) {
+    if (!item) return;
+    const track = getTrackById(item.trackId);
+    if (!track) {
+      showNotice("この単語の音声トラックが見つかりません", 3000);
+      return;
+    }
+
+    const mySeq = ++clipPlaySeq;
+    stopClipWatcher();
+    const [clipStart, clipEnd] = getClipBounds(item, mode);
+
+    const isSameTrack = audio.getAttribute("data-track-id") === item.trackId && audio.readyState >= 1;
+    if (!isSameTrack) {
+      await selectTrack(item.trackId, { autoplay: false, seekTo: clipStart });
+      if (mySeq !== clipPlaySeq) return;
+      if (audio.readyState < 1) {
+        await new Promise((resolve) => {
+          const onMeta = () => {
+            audio.removeEventListener("loadedmetadata", onMeta);
+            resolve();
+          };
+          audio.addEventListener("loadedmetadata", onMeta);
+        });
+        if (mySeq !== clipPlaySeq) return;
+      }
+    }
+
+    audio.currentTime = clamp(clipStart, 0, getCurrentDuration() || clipStart);
+    applyPlaybackRate(state.playbackRate);
+    startAudioPlayback();
+    startClipWatcher(clipEnd, onDone);
+  }
+
+  function getVocabItemDisplay(item) {
+    const edit = state.vocabEdits && state.vocabEdits[item.id];
+    if (!edit) return item;
+    return {
+      ...item,
+      en: edit.en !== undefined ? edit.en : item.en,
+      ja: edit.ja !== undefined ? edit.ja : item.ja,
+      phraseEn: edit.phraseEn !== undefined ? edit.phraseEn : item.phraseEn,
+      phraseJa: edit.phraseJa !== undefined ? edit.phraseJa : item.phraseJa,
+    };
+  }
+
+  function getVocabStatusValue(itemId) {
+    const rec = state.vocabStatus && state.vocabStatus[itemId];
+    return rec ? rec.status : "unseen";
+  }
+
+  function getScopedVocabItems() {
+    if (!vocabData || !Array.isArray(vocabData.items)) return [];
+    const scope = state.quizPrefs.scope || "all";
+    if (scope === "all") return vocabData.items;
+    if (scope.startsWith("track:")) {
+      const tid = scope.slice("track:".length);
+      return vocabData.items.filter((it) => it.trackId === tid);
+    }
+    return vocabData.items.filter((it) => it.level === scope);
+  }
+
+  function filterVocabItems(items, statusFilter) {
+    if (statusFilter === "todo") {
+      return items.filter((it) => getVocabStatusValue(it.id) !== "known");
+    }
+    if (statusFilter === "review") {
+      return items.filter((it) => getVocabStatusValue(it.id) === "review");
+    }
+    if (statusFilter === "known") {
+      return items.filter((it) => getVocabStatusValue(it.id) === "known");
+    }
+    return items;
+  }
+
+  function rebuildQuizQueue(keepCurrentId = false) {
+    const prevId = keepCurrentId && quizQueue[quizIdx] ? quizQueue[quizIdx].id : null;
+    const scoped = getScopedVocabItems();
+    const filtered = filterVocabItems(scoped, state.quizPrefs.statusFilter);
+    const arr = filtered.slice();
+    if (state.quizPrefs.shuffle) {
+      for (let i = arr.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+    }
+    quizQueue = arr;
+    if (prevId) {
+      const found = quizQueue.findIndex((it) => it.id === prevId);
+      quizIdx = found >= 0 ? found : 0;
+    } else {
+      quizIdx = 0;
+    }
+    quizRevealed = false;
+  }
+
+  function populateQuizScopeOptions() {
+    const sel = el.quizScopeSelect;
+    const prev = state.quizPrefs.scope || "all";
+    while (sel.options.length > 6) {
+      sel.remove(6);
+    }
+    for (const tr of library.tracks) {
+      const opt = document.createElement("option");
+      opt.value = `track:${tr.id}`;
+      opt.textContent = `${String(tr.trackNo).padStart(2, "0")}. ${getDisplayTitle(tr)}`;
+      sel.appendChild(opt);
+    }
+    sel.value = Array.from(sel.options).some((o) => o.value === prev) ? prev : "all";
+  }
+
+  function renderQuizMastery() {
+    const allItems = vocabData && Array.isArray(vocabData.items) ? vocabData.items : [];
+    const totalAll = allItems.length;
+    const knownAll = allItems.filter((it) => getVocabStatusValue(it.id) === "known").length;
+    const pctAll = totalAll > 0 ? Math.round((knownAll / totalAll) * 100) : 0;
+    el.tabQuizBadge.textContent = `${pctAll}%`;
+
+    const scoped = getScopedVocabItems();
+    const total = scoped.length;
+    let known = 0;
+    let review = 0;
+    let unseen = 0;
+    for (const it of scoped) {
+      const st = getVocabStatusValue(it.id);
+      if (st === "known") known += 1;
+      else if (st === "review") review += 1;
+      else unseen += 1;
+    }
+    const pct = total > 0 ? Math.round((known / total) * 100) : 0;
+    el.quizMasteryText.textContent = `覚えた ${known} / ${total} (${pct}%)`;
+    el.quizCountsSub.textContent = `まだ ${review} ・ 未 ${unseen}`;
+    el.quizMasteryFill.style.width = `${pct}%`;
+  }
+
+  function renderQuizCard() {
+    const prefs = state.quizPrefs;
+    el.quizUndoBtn.disabled = quizUndoStack.length === 0;
+
+    if (quizQueue.length === 0 || quizIdx >= quizQueue.length) {
+      el.quizCard.classList.add("hidden");
+      el.quizDoneEmpty.classList.remove("hidden");
+      el.quizQueuePos.textContent = "0 / 0";
+      el.quizDoneMsg.textContent = prefs.statusFilter === "review"
+        ? "「まだ（要復習）」の単語はありません。"
+        : "この条件の単語はすべてチェック済みです。";
+      return;
+    }
+
+    el.quizCard.classList.remove("hidden");
+    el.quizDoneEmpty.classList.add("hidden");
+    el.quizEditForm.classList.add("hidden");
+    el.quizQueuePos.textContent = `${quizIdx + 1} / ${quizQueue.length}`;
+
+    const rawItem = quizQueue[quizIdx];
+    const item = getVocabItemDisplay(rawItem);
+    const st = getVocabStatusValue(item.id);
+
+    el.quizCardNo.textContent = item.displayNo || item.id;
+    el.quizCardSection.textContent = item.level === "補足" ? item.section : `${item.level}レベル`;
+    el.quizCardStatus.textContent = st === "known" ? "覚えた" : (st === "review" ? "まだ" : "未チェック");
+    el.quizCardStatus.className = `quiz-status-badge${st === "known" ? " is-known" : (st === "review" ? " is-review" : "")}`;
+
+    const isEn2Ja = prefs.direction === "en2ja";
+    const promptMain = isEn2Ja ? item.en : item.ja;
+    const promptSub = isEn2Ja ? (item.phraseEn && item.phraseEn !== item.en ? item.phraseEn : "") : (item.phraseJa && item.phraseJa !== item.ja ? item.phraseJa : "");
+    const ansMain = isEn2Ja ? item.ja : item.en;
+    const ansSub = isEn2Ja
+      ? (item.phraseJa && item.phraseJa !== item.ja ? item.phraseJa : "")
+      : (item.phraseEn && item.phraseEn !== item.en ? item.phraseEn : "");
+
+    if (prefs.hidePromptText && !quizRevealed) {
+      el.quizPromptMain.textContent = "音声を聞いて思い浮かべる";
+      el.quizPromptSub.textContent = isEn2Ja ? "（英語 → 日本語）" : "（日本語 → 英語）";
+    } else {
+      el.quizPromptMain.textContent = promptMain;
+      el.quizPromptSub.textContent = promptSub;
+    }
+
+    el.quizAnswerMain.textContent = ansMain;
+    el.quizAnswerSub.textContent = ansSub;
+    el.quizRevealWrap.classList.toggle("hidden", quizRevealed);
+    el.quizAnswerBox.classList.toggle("hidden", !quizRevealed);
+  }
+
+  function renderQuizWordList() {
+    const query = (el.quizSearchInput.value || "").trim().toLowerCase();
+    const scoped = filterVocabItems(getScopedVocabItems(), state.quizPrefs.statusFilter);
+    const matched = [];
+    for (const raw of scoped) {
+      const it = getVocabItemDisplay(raw);
+      if (query) {
+        const hay = `${it.displayNo || ""} ${it.en} ${it.ja} ${it.phraseEn || ""} ${it.phraseJa || ""}`.toLowerCase();
+        if (!hay.includes(query)) continue;
+      }
+      matched.push(it);
+    }
+
+    el.quizListCount.textContent = `${matched.length}件`;
+    el.quizWordList.innerHTML = "";
+
+    if (matched.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "一致する単語がありません。";
+      el.quizWordList.appendChild(empty);
+      el.quizListMoreWrap.classList.add("hidden");
+      return;
+    }
+
+    const slice = matched.slice(0, quizListLimit);
+    for (const item of slice) {
+      const st = getVocabStatusValue(item.id);
+      const row = document.createElement("div");
+      row.className = "quiz-word-row";
+
+      const playBtn = document.createElement("button");
+      playBtn.type = "button";
+      playBtn.className = "quiz-row-play";
+      playBtn.textContent = "▶";
+      playBtn.title = "再生";
+      playBtn.addEventListener("click", () => {
+        stopWeakDrill();
+        playVocabClip(item, "full");
+      });
+
+      const body = document.createElement("div");
+      body.className = "quiz-row-body";
+
+      const top = document.createElement("div");
+      top.className = "quiz-row-top";
+      const no = document.createElement("span");
+      no.className = "quiz-row-no tabular";
+      no.textContent = item.displayNo || "";
+      const en = document.createElement("span");
+      en.className = "quiz-row-en";
+      en.textContent = item.en;
+      top.append(no, en);
+
+      const ja = document.createElement("div");
+      ja.className = "quiz-row-ja";
+      ja.textContent = item.ja;
+
+      body.append(top, ja);
+      if (item.phraseEn && item.phraseEn !== item.en) {
+        const phr = document.createElement("div");
+        phr.className = "quiz-row-phrase";
+        phr.textContent = item.phraseEn;
+        body.appendChild(phr);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "quiz-row-actions";
+
+      const statusBtn = document.createElement("button");
+      statusBtn.type = "button";
+      statusBtn.className = `quiz-row-status-btn${st === "known" ? " is-known" : (st === "review" ? " is-review" : "")}`;
+      statusBtn.textContent = st === "known" ? "覚えた" : (st === "review" ? "まだ" : "未");
+      statusBtn.addEventListener("click", () => {
+        const nextSt = st === "unseen" ? "known" : (st === "known" ? "review" : "unseen");
+        if (nextSt === "unseen") {
+          delete state.vocabStatus[item.id];
+        } else {
+          const prev = state.vocabStatus[item.id] || { seen: 0, wrong: 0 };
+          state.vocabStatus[item.id] = {
+            status: nextSt,
+            seen: prev.seen + 1,
+            wrong: prev.wrong + (nextSt === "review" ? 1 : 0),
+            updatedAt: Date.now(),
+          };
+        }
+        renderQuizMastery();
+        renderQuizWordList();
+        scheduleSave(true);
+      });
+
+      actions.appendChild(statusBtn);
+      row.append(playBtn, body, actions);
+      el.quizWordList.appendChild(row);
+    }
+
+    el.quizListMoreWrap.classList.toggle("hidden", matched.length <= quizListLimit);
+  }
+
+  function renderQuizAll() {
+    const hasVocab = Boolean(vocabData && Array.isArray(vocabData.items) && vocabData.items.length > 0);
+    el.quizEmptyVocab.classList.toggle("hidden", hasVocab);
+    el.quizWorkspace.classList.toggle("hidden", !hasVocab);
+    if (!hasVocab) {
+      el.tabQuizBadge.textContent = "未取込";
+      return;
+    }
+
+    populateQuizScopeOptions();
+    const prefs = state.quizPrefs;
+    el.quizStatusSelect.value = prefs.statusFilter;
+
+    el.quizSubviewGroup.querySelectorAll(".seg-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.subview === prefs.subview);
+    });
+    el.quizDirectionGroup.querySelectorAll(".seg-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.dir === prefs.direction);
+    });
+    el.quizToggleAutoplay.classList.toggle("active", prefs.autoPlay);
+    el.quizToggleAutoplay.setAttribute("aria-pressed", String(prefs.autoPlay));
+    el.quizToggleHide.classList.toggle("active", prefs.hidePromptText);
+    el.quizToggleHide.setAttribute("aria-pressed", String(prefs.hidePromptText));
+    el.quizToggleShuffle.classList.toggle("active", prefs.shuffle);
+    el.quizToggleShuffle.setAttribute("aria-pressed", String(prefs.shuffle));
+
+    const isTest = prefs.subview === "test";
+    el.quizTestPane.classList.toggle("hidden", !isTest);
+    el.quizListPane.classList.toggle("hidden", isTest);
+
+    renderQuizMastery();
+    if (isTest) {
+      renderQuizCard();
+    } else {
+      renderQuizWordList();
+    }
+  }
+
+  function markCurrentQuizItem(status) {
+    if (quizIdx >= quizQueue.length) return;
+    stopWeakDrill();
+    const item = quizQueue[quizIdx];
+    const prevRec = state.vocabStatus[item.id] ? { ...state.vocabStatus[item.id] } : null;
+    quizUndoStack.push({ itemId: item.id, idx: quizIdx, prevRec });
+    if (quizUndoStack.length > 30) quizUndoStack.shift();
+
+    const base = prevRec || { seen: 0, wrong: 0 };
+    state.vocabStatus[item.id] = {
+      status,
+      seen: base.seen + 1,
+      wrong: base.wrong + (status === "review" ? 1 : 0),
+      updatedAt: Date.now(),
+    };
+
+    quizIdx += 1;
+    quizRevealed = false;
+    if (quizIdx >= quizQueue.length) {
+      rebuildQuizQueue(false);
+    }
+
+    renderQuizMastery();
+    renderQuizCard();
+    scheduleSave(true);
+
+    if (state.quizPrefs.autoPlay && quizQueue[quizIdx]) {
+      playVocabClip(quizQueue[quizIdx], "prompt");
+    }
+  }
+
+  function startWeakDrill() {
+    if (weakDrillActive) {
+      stopWeakDrill();
+      audio.pause();
+      return;
+    }
+
+    const weakItems = filterVocabItems(getScopedVocabItems(), "review");
+    if (weakItems.length === 0) {
+      showNotice("「まだ（要復習）」に登録された単語がありません。", 3000);
+      return;
+    }
+
+    state.quizPrefs.subview = "test";
+    state.quizPrefs.statusFilter = "review";
+    el.quizStatusSelect.value = "review";
+    quizQueue = weakItems.slice();
+    quizIdx = 0;
+    quizRevealed = true;
+    weakDrillActive = true;
+    el.quizWeakDrillBtn.classList.add("is-active");
+    el.quizWeakDrillBtn.textContent = "連続再生を停止";
+    renderQuizAll();
+
+    const stepDrill = () => {
+      if (!weakDrillActive) return;
+      if (quizIdx >= quizQueue.length) {
+        quizIdx = 0;
+      }
+      quizRevealed = true;
+      renderQuizCard();
+      const item = quizQueue[quizIdx];
+      playVocabClip(item, "full", () => {
+        if (!weakDrillActive) return;
+        weakDrillTimer = setTimeout(() => {
+          quizIdx += 1;
+          stepDrill();
+        }, 600);
+      });
+    };
+    stepDrill();
   }
 
   // Media Session API
@@ -1318,6 +1869,8 @@
       audio.removeAttribute("src");
 
       library = await window.OfflineStore.loadLibrary();
+      vocabData = await window.OfflineStore.loadVocab();
+      if (vocabData) rebuildQuizQueue(false);
       applyCoverAssets();
 
       el.importProgressWrap.classList.add("hidden");
@@ -1325,7 +1878,16 @@
         showImportView(false);
         const target = getTrackById(state.currentTrackId) || library.tracks[0];
         await selectTrack(target.id, { autoplay: false });
-        showNotice(`${result.count}曲を取り込みました（オフライン再生可能）`, 3500);
+        const msg = result.vocabCount > 0
+          ? `${result.count}曲と単語データ（${result.vocabCount}語）を取り込みました`
+          : `${result.count}曲を取り込みました（オフライン再生可能）`;
+        showNotice(msg, 3500);
+      } else if (result.vocabCount > 0) {
+        showImportView(false);
+        renderHeader();
+        renderSettings();
+        renderQuizAll();
+        showNotice(`単語データ（${result.vocabCount}語）を取り込みました`, 3500);
       } else {
         renderHeader();
         renderSettings();
@@ -1521,8 +2083,35 @@
       el.settingsBtn.setAttribute("aria-expanded", "false");
       el.offlineFileInput.click();
     });
+    el.settingsVocabImportBtn.addEventListener("click", () => {
+      el.settingsPopover.classList.add("hidden");
+      el.settingsBtn.setAttribute("aria-expanded", "false");
+      el.vocabFileInput.click();
+    });
     el.offlineFileInput.addEventListener("change", () => {
       handleOfflineFileSelection(el.offlineFileInput.files);
+    });
+    el.quizVocabImportBtn.addEventListener("click", () => {
+      el.vocabFileInput.click();
+    });
+    el.vocabFileInput.addEventListener("change", async () => {
+      const files = el.vocabFileInput.files;
+      if (!files || files.length === 0 || !window.OfflineStore) return;
+      try {
+        const res = await window.OfflineStore.importFiles(files);
+        vocabData = await window.OfflineStore.loadVocab();
+        rebuildQuizQueue(false);
+        renderQuizAll();
+        if (res.vocabCount > 0) {
+          showNotice(`単語データ（${res.vocabCount}語）を取り込みました`, 3500);
+        } else {
+          showNotice("単語データが見つかりませんでした。vocab.json を選択してください。", 4000);
+        }
+      } catch (err) {
+        showNotice(err && err.message ? err.message : "単語データの取り込みに失敗しました", 4000);
+      } finally {
+        el.vocabFileInput.value = "";
+      }
     });
 
     el.clearOfflineBtn.addEventListener("click", async () => {
@@ -1573,14 +2162,44 @@
       el.importStateInput.value = "";
     });
 
-    el.playPauseBtn.addEventListener("click", togglePlayPause);
-    el.prevTrackBtn.addEventListener("click", () => stepTrack(-1));
-    el.nextTrackBtn.addEventListener("click", () => stepTrack(1));
-    el.skipBack10.addEventListener("click", () => seekRelative(-10));
-    el.skipBack3.addEventListener("click", () => seekRelative(-3));
-    el.skipFwd5.addEventListener("click", () => seekRelative(5));
-    el.skipFwd10.addEventListener("click", () => seekRelative(10));
+    el.playPauseBtn.addEventListener("click", () => {
+      stopWeakDrill();
+      stopClipWatcher();
+      togglePlayPause();
+    });
+    el.prevTrackBtn.addEventListener("click", () => {
+      stopWeakDrill();
+      stopClipWatcher();
+      stepTrack(-1);
+    });
+    el.nextTrackBtn.addEventListener("click", () => {
+      stopWeakDrill();
+      stopClipWatcher();
+      stepTrack(1);
+    });
+    el.skipBack10.addEventListener("click", () => {
+      stopWeakDrill();
+      stopClipWatcher();
+      seekRelative(-10);
+    });
+    el.skipBack3.addEventListener("click", () => {
+      stopWeakDrill();
+      stopClipWatcher();
+      seekRelative(-3);
+    });
+    el.skipFwd5.addEventListener("click", () => {
+      stopWeakDrill();
+      stopClipWatcher();
+      seekRelative(5);
+    });
+    el.skipFwd10.addEventListener("click", () => {
+      stopWeakDrill();
+      stopClipWatcher();
+      seekRelative(10);
+    });
     el.restartBtn.addEventListener("click", () => {
+      stopWeakDrill();
+      stopClipWatcher();
       audio.currentTime = 0;
       persistCurrentPosition();
       updateScrubberUI();
@@ -1656,18 +2275,195 @@
       updateSleepTimer(el.sleepSelect.value);
     });
 
-    // Right panel tabs
+    // Right panel tabs & Mobile mode switcher
+    const setMobileMode = (mode) => {
+      const isQuizMode = mode === "quiz";
+      document.body.classList.toggle("mobile-quiz-mode", isQuizMode);
+      el.mobileModePlayer.classList.toggle("active", !isQuizMode);
+      el.mobileModeQuiz.classList.toggle("active", isQuizMode);
+    };
+
     const switchTab = (tab) => {
+      activeTabName = tab;
       const isTracks = tab === "tracks";
+      const isBookmarks = tab === "bookmarks";
+      const isQuiz = tab === "quiz";
       el.tabTracks.classList.toggle("active", isTracks);
-      el.tabBookmarks.classList.toggle("active", !isTracks);
+      el.tabBookmarks.classList.toggle("active", isBookmarks);
+      el.tabQuiz.classList.toggle("active", isQuiz);
       el.tabTracks.setAttribute("aria-selected", String(isTracks));
-      el.tabBookmarks.setAttribute("aria-selected", String(!isTracks));
+      el.tabBookmarks.setAttribute("aria-selected", String(isBookmarks));
+      el.tabQuiz.setAttribute("aria-selected", String(isQuiz));
       el.viewTracks.classList.toggle("hidden", !isTracks);
-      el.viewBookmarks.classList.toggle("hidden", isTracks);
+      el.viewBookmarks.classList.toggle("hidden", !isBookmarks);
+      el.viewQuiz.classList.toggle("hidden", !isQuiz);
+      if (isQuiz) {
+        setMobileMode("quiz");
+        renderQuizAll();
+      }
     };
     el.tabTracks.addEventListener("click", () => switchTab("tracks"));
     el.tabBookmarks.addEventListener("click", () => switchTab("bookmarks"));
+    el.tabQuiz.addEventListener("click", () => switchTab("quiz"));
+
+    el.mobileModePlayer.addEventListener("click", () => {
+      setMobileMode("player");
+      if (activeTabName === "quiz") switchTab("tracks");
+    });
+    el.mobileModeQuiz.addEventListener("click", () => {
+      setMobileMode("quiz");
+      switchTab("quiz");
+    });
+
+    // Memory Check (Quiz) Events
+    el.quizSubviewGroup.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-subview]");
+      if (!btn) return;
+      stopWeakDrill();
+      state.quizPrefs.subview = btn.dataset.subview;
+      renderQuizAll();
+      scheduleSave(false);
+    });
+
+    el.quizScopeSelect.addEventListener("change", () => {
+      stopWeakDrill();
+      state.quizPrefs.scope = el.quizScopeSelect.value;
+      quizListLimit = 80;
+      rebuildQuizQueue(false);
+      renderQuizAll();
+      scheduleSave(false);
+    });
+
+    el.quizStatusSelect.addEventListener("change", () => {
+      stopWeakDrill();
+      state.quizPrefs.statusFilter = el.quizStatusSelect.value;
+      quizListLimit = 80;
+      rebuildQuizQueue(false);
+      renderQuizAll();
+      scheduleSave(false);
+    });
+
+    el.quizDirectionGroup.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-dir]");
+      if (!btn) return;
+      stopWeakDrill();
+      state.quizPrefs.direction = btn.dataset.dir;
+      quizRevealed = false;
+      renderQuizAll();
+      scheduleSave(false);
+    });
+
+    el.quizToggleAutoplay.addEventListener("click", () => {
+      state.quizPrefs.autoPlay = !state.quizPrefs.autoPlay;
+      renderQuizAll();
+      scheduleSave(false);
+    });
+
+    el.quizToggleHide.addEventListener("click", () => {
+      state.quizPrefs.hidePromptText = !state.quizPrefs.hidePromptText;
+      renderQuizAll();
+      scheduleSave(false);
+    });
+
+    el.quizToggleShuffle.addEventListener("click", () => {
+      stopWeakDrill();
+      state.quizPrefs.shuffle = !state.quizPrefs.shuffle;
+      rebuildQuizQueue(false);
+      renderQuizAll();
+      scheduleSave(false);
+    });
+
+    el.quizWeakDrillBtn.addEventListener("click", startWeakDrill);
+
+    el.quizRevealBtn.addEventListener("click", () => {
+      quizRevealed = true;
+      renderQuizCard();
+      const item = quizQueue[quizIdx];
+      if (item && state.quizPrefs.direction === "ja2en") {
+        playVocabClip(item, "answer");
+      }
+    });
+
+    el.quizReplayBtn.addEventListener("click", () => {
+      stopWeakDrill();
+      const item = quizQueue[quizIdx];
+      if (!item) return;
+      playVocabClip(item, quizRevealed && state.quizPrefs.direction === "ja2en" ? "answer" : "prompt");
+    });
+
+    el.quizPhraseBtn.addEventListener("click", () => {
+      stopWeakDrill();
+      const item = quizQueue[quizIdx];
+      if (item) playVocabClip(item, "full");
+    });
+
+    el.quizUndoBtn.addEventListener("click", () => {
+      if (quizUndoStack.length === 0) return;
+      stopWeakDrill();
+      const snap = quizUndoStack.pop();
+      if (snap.prevRec === null) {
+        delete state.vocabStatus[snap.itemId];
+      } else {
+        state.vocabStatus[snap.itemId] = snap.prevRec;
+      }
+      const found = quizQueue.findIndex((it) => it.id === snap.itemId);
+      if (found >= 0) {
+        quizIdx = found;
+      } else {
+        rebuildQuizQueue(false);
+      }
+      quizRevealed = false;
+      renderQuizAll();
+      scheduleSave(true);
+    });
+
+    el.quizMarkReviewBtn.addEventListener("click", () => markCurrentQuizItem("review"));
+    el.quizMarkKnownBtn.addEventListener("click", () => markCurrentQuizItem("known"));
+
+    el.quizResetFilterBtn.addEventListener("click", () => {
+      state.quizPrefs.statusFilter = "all";
+      rebuildQuizQueue(false);
+      renderQuizAll();
+      scheduleSave(false);
+    });
+
+    el.quizCardEditBtn.addEventListener("click", () => {
+      const raw = quizQueue[quizIdx];
+      if (!raw) return;
+      const item = getVocabItemDisplay(raw);
+      el.quizEditEn.value = item.en;
+      el.quizEditJa.value = item.ja;
+      el.quizEditPhraseEn.value = item.phraseEn || "";
+      el.quizEditForm.classList.toggle("hidden");
+    });
+
+    el.quizEditCancel.addEventListener("click", () => {
+      el.quizEditForm.classList.add("hidden");
+    });
+
+    el.quizEditSave.addEventListener("click", () => {
+      const raw = quizQueue[quizIdx];
+      if (!raw) return;
+      state.vocabEdits[raw.id] = {
+        en: el.quizEditEn.value.trim() || raw.en,
+        ja: el.quizEditJa.value.trim() || raw.ja,
+        phraseEn: el.quizEditPhraseEn.value.trim(),
+      };
+      el.quizEditForm.classList.add("hidden");
+      renderQuizCard();
+      scheduleSave(true);
+      showNotice("単語テキストを修正しました");
+    });
+
+    el.quizSearchInput.addEventListener("input", () => {
+      quizListLimit = 80;
+      renderQuizWordList();
+    });
+
+    el.quizListMore.addEventListener("click", () => {
+      quizListLimit += 80;
+      renderQuizWordList();
+    });
 
     el.filterChips.addEventListener("click", (e) => {
       const chip = e.target.closest("[data-filter]");
@@ -1713,34 +2509,48 @@
         case "k":
         case "K":
           e.preventDefault();
+          stopWeakDrill();
+          stopClipWatcher();
           togglePlayPause();
           break;
         case "ArrowLeft":
           e.preventDefault();
+          stopWeakDrill();
+          stopClipWatcher();
           seekRelative(e.shiftKey ? -3 : -5);
           break;
         case "ArrowRight":
           e.preventDefault();
+          stopWeakDrill();
+          stopClipWatcher();
           seekRelative(e.shiftKey ? 3 : 5);
           break;
         case "j":
         case "J":
           e.preventDefault();
+          stopWeakDrill();
+          stopClipWatcher();
           seekRelative(-10);
           break;
         case "l":
         case "L":
           e.preventDefault();
+          stopWeakDrill();
+          stopClipWatcher();
           seekRelative(10);
           break;
         case "n":
         case "N":
           e.preventDefault();
+          stopWeakDrill();
+          stopClipWatcher();
           stepTrack(1);
           break;
         case "p":
         case "P":
           e.preventDefault();
+          stopWeakDrill();
+          stopClipWatcher();
           stepTrack(-1);
           break;
         case "[":
@@ -1789,6 +2599,8 @@
         }
         case "0":
           e.preventDefault();
+          stopWeakDrill();
+          stopClipWatcher();
           audio.currentTime = 0;
           persistCurrentPosition();
           updateScrubberUI();
@@ -1861,8 +2673,12 @@
       library = serverLib;
       let serverState = {};
       try {
-        const stateRes = await fetch("./api/state", { cache: "no-store" });
+        const [stateRes, vocabRes] = await Promise.all([
+          fetch("./api/state", { cache: "no-store" }),
+          fetch("./api/vocab", { cache: "no-store" }),
+        ]);
         if (stateRes.ok) serverState = await stateRes.json();
+        if (vocabRes.ok) vocabData = await vocabRes.json();
       } catch (_) {}
       const hasServerData = serverState && Object.keys(serverState).length > 0;
       state = mergeState(hasServerData ? serverState : localState);
@@ -1872,10 +2688,15 @@
       if (window.OfflineStore) {
         try {
           library = await window.OfflineStore.loadLibrary();
+          vocabData = await window.OfflineStore.loadVocab();
         } catch (err) {
           showNotice(err && err.message ? err.message : "オフラインデータの読み込みに失敗しました", 5000);
         }
       }
+    }
+
+    if (vocabData) {
+      rebuildQuizQueue(false);
     }
 
     applyCoverAssets();
@@ -1890,10 +2711,12 @@
     } else if (appMode === "offline") {
       renderHeader();
       renderSettings();
+      renderQuizAll();
       showImportView(true);
     } else {
       renderHeader();
       renderSettings();
+      renderQuizAll();
       showImportView(false);
       renderTrackList();
     }

@@ -2,9 +2,10 @@
   "use strict";
 
   const DB_NAME = "lr_gold_offline_v1";
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   const STORE_TRACKS = "tracks";
   const STORE_META = "meta";
+  const STORE_VOCAB = "vocab";
 
   const AUDIO_EXT_RE = /\.(mp3|m4a|wav|ogg)$/i;
 
@@ -73,6 +74,9 @@
         }
         if (!db.objectStoreNames.contains(STORE_META)) {
           db.createObjectStore(STORE_META, { keyPath: "key" });
+        }
+        if (!db.objectStoreNames.contains(STORE_VOCAB)) {
+          db.createObjectStore(STORE_VOCAB, { keyPath: "key" });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -186,6 +190,73 @@
         reject(tx.error || new Error("保存済みデータの削除に失敗しました"));
       };
     });
+  }
+
+  async function saveVocab(vocabObj) {
+    if (!vocabObj || !Array.isArray(vocabObj.items)) {
+      throw new Error("vocab.json の形式が正しくありません。");
+    }
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_VOCAB, "readwrite");
+      tx.objectStore(STORE_VOCAB).put({ key: "vocab", ...vocabObj });
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error || new Error("単語データの保存に失敗しました"));
+      };
+    });
+  }
+
+  async function loadVocab() {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_VOCAB, "readonly");
+      const req = tx.objectStore(STORE_VOCAB).get("vocab");
+      req.onsuccess = () => {
+        db.close();
+        const res = req.result;
+        if (!res || !Array.isArray(res.items)) {
+          resolve(null);
+          return;
+        }
+        const { key: _k, ...rest } = res;
+        resolve(rest);
+      };
+      req.onerror = () => {
+        db.close();
+        reject(req.error || new Error("単語データの読み込みに失敗しました"));
+      };
+    });
+  }
+
+  async function clearVocab() {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_VOCAB, "readwrite");
+      tx.objectStore(STORE_VOCAB).clear();
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error || new Error("単語データの削除に失敗しました"));
+      };
+    });
+  }
+
+  async function importVocabJsonFile(file) {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    if (!parsed || !Array.isArray(parsed.items)) {
+      throw new Error("有効な vocab.json（items 配列）ではありません。");
+    }
+    await saveVocab(parsed);
+    return parsed;
   }
 
   // --- ID3v2 + Cover + CBR MP3 Duration Parser ---
@@ -397,9 +468,11 @@
 
       if (rawName.endsWith("/") || rawName.startsWith("__MACOSX/")) continue;
       const base = rawName.split("/").pop() || "";
-      if (!base || base.startsWith("._") || !AUDIO_EXT_RE.test(base)) continue;
+      if (!base || base.startsWith("._")) continue;
+      const isVocabJson = base.toLowerCase() === "vocab.json";
+      if (!isVocabJson && !AUDIO_EXT_RE.test(base)) continue;
 
-      entries.push({ filename: base, method, compSize, localHeaderOffset });
+      entries.push({ filename: base, method, compSize, localHeaderOffset, isVocabJson });
     }
 
     if (entries.length === 0) {
@@ -418,7 +491,7 @@
       const lhNameLen = lhView.getUint16(26, true);
       const lhExtraLen = lhView.getUint16(28, true);
       const dataStart = entry.localHeaderOffset + 30 + lhNameLen + lhExtraLen;
-      const mime = audioMimeFor(entry.filename);
+      const mime = entry.isVocabJson ? "application/json" : audioMimeFor(entry.filename);
 
       let audioBlob;
       if (entry.method === 0) {
@@ -438,6 +511,7 @@
       await onEntry({
         filename: entry.filename,
         blob: audioBlob,
+        isVocabJson: entry.isVocabJson,
         index: i + 1,
         total: entries.length,
       });
@@ -448,23 +522,31 @@
 
   async function importFiles(fileList, onProgress) {
     const files = Array.from(fileList || []);
-    if (files.length === 0) return { count: 0 };
+    if (files.length === 0) return { count: 0, vocabCount: 0 };
 
     await requestPersist();
 
     const zipFiles = files.filter((f) => /\.zip$/i.test(f.name));
+    const jsonFiles = files.filter((f) => /\.json$/i.test(f.name));
     const audioFiles = files
       .filter((f) => AUDIO_EXT_RE.test(f.name) && !f.name.startsWith("._"))
       .sort((a, b) => naturalCompare(a.name, b.name));
 
-    if (zipFiles.length === 0 && audioFiles.length === 0) {
-      throw new Error("ZIPファイルまたは音声ファイル（MP3等）を選択してください。");
+    if (zipFiles.length === 0 && audioFiles.length === 0 && jsonFiles.length === 0) {
+      throw new Error("ZIPファイル、音声ファイル（MP3等）、または vocab.json を選択してください。");
     }
 
     let album = "";
     let artist = "";
     let coverBlob = null;
     let savedCount = 0;
+    let vocabCount = 0;
+
+    for (const jf of jsonFiles) {
+      if (onProgress) onProgress({ current: 1, total: 1, filename: jf.name });
+      const vocabObj = await importVocabJsonFile(jf);
+      vocabCount = vocabObj.items.length;
+    }
 
     async function processAudioBlob(filename, blob, idx, total) {
       if (onProgress) onProgress({ current: idx, total, filename });
@@ -497,7 +579,16 @@
     }
 
     for (const zf of zipFiles) {
-      await extractAudioEntriesFromZip(zf, async ({ filename, blob, index, total }) => {
+      await extractAudioEntriesFromZip(zf, async ({ filename, blob, isVocabJson, index, total }) => {
+        if (isVocabJson) {
+          if (onProgress) onProgress({ current: index, total, filename });
+          const parsed = JSON.parse(await blob.text());
+          if (parsed && Array.isArray(parsed.items)) {
+            await saveVocab(parsed);
+            vocabCount = parsed.items.length;
+          }
+          return;
+        }
         await processAudioBlob(filename, blob, index, total);
       });
     }
@@ -507,14 +598,16 @@
       await processAudioBlob(f.name, f, i + 1, audioFiles.length);
     }
 
-    const existing = await loadLibrary();
-    await saveMeta({
-      album: album || existing.album || "TOEIC L&R TEST 出る単特急 金のフレーズ",
-      artist: artist || existing.artist || "",
-      coverBlob: coverBlob || existing.coverBlob || null,
-    });
+    if (savedCount > 0) {
+      const existing = await loadLibrary();
+      await saveMeta({
+        album: album || existing.album || "TOEIC L&R TEST 出る単特急 金のフレーズ",
+        artist: artist || existing.artist || "",
+        coverBlob: coverBlob || existing.coverBlob || null,
+      });
+    }
 
-    return { count: savedCount };
+    return { count: savedCount, vocabCount };
   }
 
   window.OfflineStore = {
@@ -522,6 +615,10 @@
     getTrackBlob,
     importFiles,
     clearAll,
+    saveVocab,
+    loadVocab,
+    clearVocab,
+    importVocabJsonFile,
     requestPersist,
   };
 })();
