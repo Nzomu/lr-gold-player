@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>金のフレーズ 音声プレイヤー</title>
+  <meta name="theme-color" content="#1E3252">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="金フレ音声">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img id="brand-cover" class="brand-cover" src="./icon.svg" alt="表紙" width="36" height="48">
+        <div class="brand-text">
+          <h1 id="album-title" class="brand-title">金のフレーズ 音声プレイヤー</h1>
+          <p id="overall-stats" class="brand-stats tabular">読み込み中...</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="夜モード切替" title="昼・夜モード切替">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+          <span id="theme-label" class="btn-label">夜モード</span>
+        </button>
+
+        <button id="shortcut-btn" class="icon-btn" type="button" aria-label="キーボードショートカット" title="ショートカット (?)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="6" width="20" height="12" rx="2"></rect>
+            <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"></path>
+          </svg>
+          <span class="btn-label">ショートカット</span>
+        </button>
+
+        <div class="settings-wrap">
+          <button id="settings-btn" class="icon-btn" type="button" aria-expanded="false" aria-controls="settings-popover" aria-label="設定">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+            <span class="btn-label">設定</span>
+          </button>
+
+          <div id="settings-popover" class="popover hidden" role="dialog" aria-label="設定">
+            <div class="popover-section">
+              <div class="popover-title">再開時の自動巻き戻し</div>
+              <p class="popover-desc">5秒以上停止した後に再開するとき、少し前から再生します。</p>
+              <div class="seg-group" id="resume-offset-group">
+                <button type="button" class="seg-btn" data-offset="0">0秒</button>
+                <button type="button" class="seg-btn" data-offset="2">2秒</button>
+                <button type="button" class="seg-btn" data-offset="5">5秒</button>
+              </div>
+            </div>
+
+            <div id="server-transfer-section" class="popover-section hidden">
+              <div class="popover-title">スマホへの転送</div>
+              <p class="popover-desc">iPhoneでオフライン再生するためのZIP転送ページを開きます。</p>
+              <div class="popover-actions">
+                <a class="ghost-btn link-btn" href="./transfer">スマホ転送ページを開く</a>
+              </div>
+            </div>
+
+            <div id="offline-storage-section" class="popover-section hidden">
+              <div class="popover-title">スマホ内の保存音声</div>
+              <p id="offline-storage-info" class="popover-desc tabular">保存済み: 0トラック</p>
+              <div class="popover-actions">
+                <button id="settings-reimport-btn" type="button" class="ghost-btn">音声を追加・再取込</button>
+                <button id="clear-offline-btn" type="button" class="ghost-btn danger-btn">削除</button>
+              </div>
+            </div>
+
+            <div class="popover-section">
+              <div class="popover-title">学習データのバックアップ</div>
+              <div class="popover-actions">
+                <button id="export-state-btn" type="button" class="ghost-btn">書き出し (JSON)</button>
+                <button id="import-state-btn" type="button" class="ghost-btn">読み込み</button>
+                <input id="import-state-input" type="file" accept="application/json" hidden>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Offline Import / Onboarding View (shown in offline mode when no tracks are stored yet) -->
+  <section id="import-view" class="import-view hidden" aria-label="音声ファイルの取り込み">
+    <div class="import-card">
+      <div class="import-hero">
+        <img class="import-icon" src="./icon.svg" alt="" width="56" height="56">
+        <div>
+          <h2 class="import-title">音声ファイルをスマホに取り込む</h2>
+          <p class="import-subtitle">取り込んだ音声はスマホのブラウザ内だけに保存され、外部にアップロードされません。オフライン環境でもそのまま再生できます。</p>
+        </div>
+      </div>
+
+      <div id="ios-home-tip" class="ios-tip hidden">
+        <div class="ios-tip-title">iPhoneをお使いの方へ（先に行う手順）</div>
+        <p class="ios-tip-text">Safariの共有ボタンから<strong>「ホーム画面に追加」</strong>を先に実行し、<strong>ホーム画面のアイコンから開いたあと</strong>に音声を取り込んでください。（Safariとホーム画面アプリは保存先が別になります）</p>
+      </div>
+
+      <div class="import-actions">
+        <button id="offline-import-btn" type="button" class="primary-import-btn">
+          音声ファイルを取り込む（ZIP / MP3）
+        </button>
+        <input id="offline-file-input" type="file" accept=".zip,.mp3,audio/*,application/zip" multiple hidden>
+      </div>
+
+      <div id="import-progress-wrap" class="import-progress-wrap hidden">
+        <div class="import-progress-track">
+          <div id="import-progress-bar" class="import-progress-bar"></div>
+        </div>
+        <p id="import-progress-text" class="import-progress-text tabular">準備中...</p>
+      </div>
+
+      <p id="import-error-text" class="import-error hidden" role="alert"></p>
+    </div>
+  </section>
+
+  <main id="workspace-main" class="workspace">
+    <!-- Left Column: Now Playing Deck -->
+    <section class="deck-panel" aria-label="再生コントローラー">
+      <div class="deck-card">
+        <div class="now-playing-head">
+          <div class="cover-frame">
+            <img id="deck-cover" src="./icon.svg" alt="単語帳の表紙" width="76" height="104">
+          </div>
+          <div class="now-meta">
+            <div class="now-badges">
+              <span id="now-track-no" class="track-pill tabular">01 / 16</span>
+              <span id="now-section" class="level-pill">600点レベル</span>
+              <span id="now-badge" class="range-pill tabular">001–100</span>
+            </div>
+            <h2 id="now-title" class="now-title">助走の400語（001〜100）</h2>
+            <div class="now-subline">
+              <span id="now-filename" class="tabular">01.mp3</span>
+              <span id="now-playcount" class="tabular">再生回数 0周</span>
+              <button id="now-complete-btn" type="button" class="complete-chip" aria-pressed="false">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12"></polyline>
+                </svg>
+                <span>未完了</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Precision Scrubber -->
+        <div class="scrubber-block">
+          <div
+            id="scrubber"
+            class="scrubber"
+            role="slider"
+            tabindex="0"
+            aria-label="再生位置"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+          >
+            <div class="scrubber-track">
+              <div id="scrubber-ticks" class="scrubber-ticks" aria-hidden="true"></div>
+              <div id="scrubber-ab" class="scrubber-ab hidden" aria-hidden="true"></div>
+              <div id="scrubber-fill" class="scrubber-fill"></div>
+            </div>
+            <div id="scrubber-pins" class="scrubber-pins"></div>
+            <div id="scrubber-thumb" class="scrubber-thumb"></div>
+            <div id="scrubber-tooltip" class="scrubber-tooltip hidden tabular">00:00</div>
+          </div>
+
+          <div class="time-row tabular">
+            <span id="time-current">00:00</span>
+            <span id="time-remaining" class="time-remaining">残り 00:00</span>
+            <span id="time-duration">00:00</span>
+          </div>
+        </div>
+
+        <!-- Primary Transport -->
+        <div class="transport-row">
+          <button id="prev-track-btn" class="ctrl-btn" type="button" title="前のトラック (P)" aria-label="前のトラック">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"></path>
+            </svg>
+          </button>
+
+          <button id="skip-back-10" class="skip-btn tabular" type="button" title="10秒戻す (J)" aria-label="10秒戻す">-10秒</button>
+          <button id="skip-back-3" class="skip-btn skip-btn-accent tabular" type="button" title="3秒戻す (Shift+←)" aria-label="3秒戻す">-3秒</button>
+
+          <button id="play-pause-btn" class="play-btn" type="button" title="再生 / 一時停止 (Space)" aria-label="再生">
+            <svg class="icon-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <polygon points="7,5 19,12 7,19"></polygon>
+            </svg>
+            <svg class="icon-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <rect x="6" y="5" width="4" height="14" rx="1"></rect>
+              <rect x="14" y="5" width="4" height="14" rx="1"></rect>
+            </svg>
+          </button>
+
+          <button id="skip-fwd-5" class="skip-btn skip-btn-accent tabular" type="button" title="5秒進む (→)" aria-label="5秒進む">+5秒</button>
+          <button id="skip-fwd-10" class="skip-btn tabular" type="button" title="10秒進む (L)" aria-label="10秒進む">+10秒</button>
+
+          <button id="next-track-btn" class="ctrl-btn" type="button" title="次のトラック (N)" aria-label="次のトラック">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M16 6h2v12h-2zm-10 12l8.5-6L6 6z"></path>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Secondary Utility Row: Restart, Bookmark, Volume -->
+        <div class="utility-row">
+          <button id="restart-btn" class="util-btn" type="button" title="このトラックの最初から (0)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="1 4 1 10 7 10"></polyline>
+              <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+            </svg>
+            <span>最初から</span>
+          </button>
+
+          <button id="add-bookmark-btn" class="bookmark-cta" type="button" title="いまの位置に付箋メモを追加 (M)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+            </svg>
+            <span>いまの位置に付箋</span>
+          </button>
+
+          <div id="volume-wrap" class="volume-wrap">
+            <button id="mute-btn" class="mute-btn" type="button" aria-label="ミュート切替" title="ミュート">
+              <svg class="icon-vol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              </svg>
+              <svg class="icon-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <line x1="23" y1="9" x2="17" y2="15"></line>
+                <line x1="17" y1="9" x2="23" y2="15"></line>
+              </svg>
+            </button>
+            <input id="volume-slider" class="volume-slider" type="range" min="0" max="1" step="0.02" value="1" aria-label="音量">
+          </div>
+        </div>
+
+        <!-- Inline Bookmark Quick Memo (appears right after clicking いまの位置に付箋) -->
+        <div id="quick-memo-bar" class="quick-memo hidden">
+          <span id="quick-memo-time" class="quick-memo-time tabular">00:00</span>
+          <input id="quick-memo-input" class="quick-memo-input" type="text" placeholder="単語やメモを入力してEnter（空でも保存済）" maxlength="120">
+          <button id="quick-memo-save" class="quick-memo-save" type="button">保存</button>
+          <button id="quick-memo-close" class="quick-memo-close" type="button" aria-label="閉じる">×</button>
+        </div>
+
+        <!-- Speed Control -->
+        <div class="control-group">
+          <div class="control-header">
+            <span class="control-label">再生速度</span>
+            <div class="speed-fine">
+              <button id="speed-down" type="button" class="fine-btn tabular" title="速度 -0.05 (,)" aria-label="再生速度を下げる">-0.05</button>
+              <span id="speed-value" class="speed-value tabular">1.00x</span>
+              <button id="speed-up" type="button" class="fine-btn tabular" title="速度 +0.05 (.)" aria-label="再生速度を上げる">+0.05</button>
+            </div>
+          </div>
+          <div id="speed-presets" class="preset-grid tabular">
+            <button type="button" class="preset-btn" data-speed="0.75">0.75x</button>
+            <button type="button" class="preset-btn" data-speed="0.9">0.9x</button>
+            <button type="button" class="preset-btn" data-speed="1">1.0x</button>
+            <button type="button" class="preset-btn" data-speed="1.15">1.15x</button>
+            <button type="button" class="preset-btn" data-speed="1.25">1.25x</button>
+            <button type="button" class="preset-btn" data-speed="1.5">1.5x</button>
+            <button type="button" class="preset-btn" data-speed="1.75">1.75x</button>
+            <button type="button" class="preset-btn" data-speed="2">2.0x</button>
+          </div>
+        </div>
+
+        <!-- A-B Loop Control -->
+        <div class="control-group">
+          <div class="control-header">
+            <span class="control-label">A-B区間リピート</span>
+            <span id="ab-status" class="ab-status tabular">未設定</span>
+          </div>
+          <div class="ab-controls">
+            <button id="ab-set-a" type="button" class="ab-btn" title="A点を設定 ([)">A点設定</button>
+            <button id="ab-set-b" type="button" class="ab-btn" title="B点を設定 (])">B点設定</button>
+            <button id="ab-clear" type="button" class="ab-btn ab-btn-clear" title="A-Bを解除 (\)" disabled>解除</button>
+            <button id="ab-save-clip" type="button" class="ab-btn ab-btn-save" title="このA-B区間を保存" disabled>区間を保存</button>
+          </div>
+
+          <div id="ab-adjust-row" class="ab-adjust-row hidden tabular">
+            <div class="ab-point">
+              <span class="ab-tag">A</span>
+              <button type="button" class="micro-btn" data-ab-adj="a" data-delta="-1">-1s</button>
+              <span id="ab-a-time" class="ab-time">00:00</span>
+              <button type="button" class="micro-btn" data-ab-adj="a" data-delta="1">+1s</button>
+            </div>
+            <div class="ab-point">
+              <span class="ab-tag">B</span>
+              <button type="button" class="micro-btn" data-ab-adj="b" data-delta="-1">-1s</button>
+              <span id="ab-b-time" class="ab-time">00:00</span>
+              <button type="button" class="micro-btn" data-ab-adj="b" data-delta="1">+1s</button>
+            </div>
+          </div>
+
+          <div id="saved-loops-list" class="saved-loops"></div>
+        </div>
+
+        <!-- Play Mode & Sleep Timer -->
+        <div class="control-group control-row-split">
+          <div class="split-item">
+            <label class="control-label" for="play-mode-select">再生順</label>
+            <select id="play-mode-select" class="select-input">
+              <option value="continuous">連続再生</option>
+              <option value="repeat-one">1曲リピート</option>
+              <option value="repeat-all">全曲リピート</option>
+              <option value="stop-after">1曲で停止</option>
+            </select>
+          </div>
+          <div class="split-item">
+            <div class="sleep-head">
+              <label class="control-label" for="sleep-select">スリープタイマー</label>
+              <span id="sleep-countdown" class="sleep-countdown tabular hidden"></span>
+            </div>
+            <select id="sleep-select" class="select-input">
+              <option value="off">OFF</option>
+              <option value="10">10分後</option>
+              <option value="15">15分後</option>
+              <option value="30">30分後</option>
+              <option value="track">このトラック終了時</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="player-notice" class="player-notice hidden" role="status"></div>
+      </div>
+    </section>
+
+    <!-- Right Column: Track List & Bookmarks -->
+    <section class="library-panel" aria-label="トラック一覧と付箋メモ">
+      <div class="panel-card">
+        <div class="panel-tabs" role="tablist">
+          <button id="tab-tracks" class="tab-btn active" type="button" role="tab" aria-selected="true">
+            トラック一覧 <span id="tab-tracks-count" class="tab-count tabular">16</span>
+          </button>
+          <button id="tab-bookmarks" class="tab-btn" type="button" role="tab" aria-selected="false">
+            付箋メモ <span id="tab-bookmarks-count" class="tab-count tabular">0</span>
+          </button>
+        </div>
+
+        <!-- Tracks Tab -->
+        <div id="view-tracks" class="tab-view">
+          <div id="filter-chips" class="filter-bar" role="group" aria-label="レベル絞り込み">
+            <button type="button" class="filter-chip active" data-filter="all">すべて</button>
+            <button type="button" class="filter-chip" data-filter="600点">600点</button>
+            <button type="button" class="filter-chip" data-filter="730点">730点</button>
+            <button type="button" class="filter-chip" data-filter="860点">860点</button>
+            <button type="button" class="filter-chip" data-filter="990点">990点</button>
+            <button type="button" class="filter-chip" data-filter="補足">補足</button>
+            <button type="button" class="filter-chip" data-filter="incomplete">未完了</button>
+          </div>
+          <div id="track-list" class="track-list"></div>
+        </div>
+
+        <!-- Bookmarks Tab -->
+        <div id="view-bookmarks" class="tab-view hidden">
+          <div class="bookmark-toolbar">
+            <div class="seg-group" id="bookmark-scope-group">
+              <button type="button" class="seg-btn active" data-scope="all">全トラック</button>
+              <button type="button" class="seg-btn" data-scope="current">再生中のみ</button>
+            </div>
+            <span class="bookmark-hint">クリックで該当箇所を再生</span>
+          </div>
+          <div id="bookmark-list" class="bookmark-list"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Keyboard Shortcuts Modal -->
+  <div id="shortcut-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shortcut-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="shortcut-modal-title">キーボードショートカット</h2>
+        <button id="shortcut-close" class="modal-close" type="button" aria-label="閉じる">×</button>
+      </div>
+      <div class="shortcut-grid">
+        <div class="shortcut-row"><kbd>Space</kbd> / <kbd>K</kbd><span>再生 / 一時停止</span></div>
+        <div class="shortcut-row"><kbd>←</kbd> / <kbd>→</kbd><span>5秒戻す / 5秒進む</span></div>
+        <div class="shortcut-row"><kbd>Shift</kbd> + <kbd>←</kbd> / <kbd>→</kbd><span>3秒戻す / 3秒進む</span></div>
+        <div class="shortcut-row"><kbd>J</kbd> / <kbd>L</kbd><span>10秒戻す / 10秒進む</span></div>
+        <div class="shortcut-row"><kbd>P</kbd> / <kbd>N</kbd><span>前のトラック / 次のトラック</span></div>
+        <div class="shortcut-row"><kbd>[</kbd> / <kbd>]</kbd> / <kbd>\</kbd><span>A点設定 / B点設定 / 解除</span></div>
+        <div class="shortcut-row"><kbd>M</kbd><span>いまの位置に付箋を追加</span></div>
+        <div class="shortcut-row"><kbd>,</kbd> / <kbd>.</kbd><span>再生速度 -0.05x / +0.05x</span></div>
+        <div class="shortcut-row"><kbd>R</kbd><span>再生順を切り替え</span></div>
+        <div class="shortcut-row"><kbd>0</kbd><span>トラックの最初から再生</span></div>
+        <div class="shortcut-row"><kbd>↑</kbd> / <kbd>↓</kbd><span>音量を上げる / 下げる</span></div>
+        <div class="shortcut-row"><kbd>?</kbd><span>この一覧を表示 / 閉じる</span></div>
+      </div>
+    </div>
+  </div>
+
+  <audio id="audio-el" preload="metadata" playsinline></audio>
+  <script src="./offline-store.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

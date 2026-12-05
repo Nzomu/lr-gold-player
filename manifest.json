@@ -1,0 +1,27 @@
+{
+  "name": "金のフレーズ 音声プレイヤー",
+  "short_name": "金フレ音声",
+  "description": "単語帳『金のフレーズ』音声学習専用プレイヤー",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F5F6F8",
+  "theme_color": "#1E3252",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
