@@ -495,7 +495,8 @@
 
       let audioBlob;
       if (entry.method === 0) {
-        audioBlob = file.slice(dataStart, dataStart + entry.compSize, mime);
+        const rawBuf = await file.slice(dataStart, dataStart + entry.compSize).arrayBuffer();
+        audioBlob = new Blob([rawBuf], { type: mime });
       } else if (entry.method === 8) {
         if (typeof DecompressionStream === "undefined") {
           throw new Error("このブラウザは圧縮ZIPの展開に未対応です。解凍したMP3またはlr_gold.zipを選択してください。");
@@ -595,7 +596,9 @@
 
     for (let i = 0; i < audioFiles.length; i += 1) {
       const f = audioFiles[i];
-      await processAudioBlob(f.name, f, i + 1, audioFiles.length);
+      const rawBuf = await f.arrayBuffer();
+      const materialized = new Blob([rawBuf], { type: audioMimeFor(f.name) });
+      await processAudioBlob(f.name, materialized, i + 1, audioFiles.length);
     }
 
     if (savedCount > 0) {

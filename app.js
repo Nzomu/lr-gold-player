@@ -8,8 +8,14 @@
   const isStandalone = window.matchMedia("(display-mode: standalone)").matches ||
     window.navigator.standalone === true;
 
+  function canUseSwAudio() {
+    return Boolean("serviceWorker" in navigator && navigator.serviceWorker.controller);
+  }
+
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
+    navigator.serviceWorker.register("./sw.js").then((reg) => {
+      reg.update().catch(() => {});
+    }).catch(() => {});
   }
 
   const defaultState = () => ({
@@ -45,6 +51,8 @@
 
   // Ephemeral runtime playback state
   let pendingSeekTime = null;
+  let pendingClipEnd = null;
+  let pendingClipOnDone = null;
   let isScrubbing = false;
   let scrubPreviewTime = 0;
   let lastPausedAt = 0;
@@ -529,6 +537,11 @@
   }
 
   function applyVolume() {
+    if (isIOS) {
+      audio.muted = false;
+      audio.volume = 1;
+      return;
+    }
     audio.volume = clamp(state.volume, 0, 1);
     audio.muted = state.muted;
     el.volumeSlider.value = String(state.muted ? 0 : state.volume);
@@ -537,9 +550,18 @@
 
   function startAudioPlayback() {
     lastPausedAt = 0;
+    if (isIOS) {
+      audio.muted = false;
+      audio.volume = 1;
+    }
     const p = audio.play();
     if (p && typeof p.catch === "function") {
-      p.catch(() => {});
+      p.catch((err) => {
+        if (err && err.name === "AbortError") return;
+        console.error("Audio play failed:", err);
+        const code = err && err.name ? err.name : "Error";
+        showNotice(`再生できませんでした（${code}）。もう一度再生ボタンを押すか、設定から音声を再取り込みしてください。`, 5000);
+      });
     }
   }
 
@@ -566,19 +588,30 @@
       targetPos = 0;
     }
 
-    const sameSrc = audio.getAttribute("data-track-id") === nextTrack.id;
+    const sameTrackId = audio.getAttribute("data-track-id") === nextTrack.id;
+    const useSw = appMode === "offline" && canUseSwAudio();
+    const expectedSwSrc = `./local-audio/${encodeURIComponent(nextTrack.filename)}`;
+    const sameSrc = sameTrackId && (
+      appMode === "server" ||
+      (useSw && (audio.getAttribute("src") || "").includes("/local-audio/")) ||
+      (!useSw && currentBlobUrl && audio.getAttribute("src") === currentBlobUrl)
+    );
     const seq = ++loadRequestSeq;
 
     if (!sameSrc) {
       pendingSeekTime = targetPos;
-      if (appMode === "server") {
+      if (appMode === "server" || useSw) {
+        if (useSw) clearAudioUrls();
         audio.setAttribute("data-track-id", nextTrack.id);
-        audio.src = nextTrack.url;
-        audio.load();
+        audio.src = appMode === "server" ? nextTrack.url : expectedSwSrc;
         applyPlaybackRate(state.playbackRate);
-        if (autoplay) startAudioPlayback();
+        if (autoplay) {
+          startAudioPlayback();
+        } else {
+          audio.load();
+        }
       } else {
-        // Offline mode: use preloaded URL synchronously if available (critical for iOS lock screen)
+        // Fallback when Service Worker is not yet controlling the page
         let urlToUse = null;
         if (preloadedNext && preloadedNext.trackId === nextTrack.id) {
           urlToUse = preloadedNext.url;
@@ -599,9 +632,12 @@
         currentBlobUrl = urlToUse;
         audio.setAttribute("data-track-id", nextTrack.id);
         audio.src = currentBlobUrl;
-        audio.load();
         applyPlaybackRate(state.playbackRate);
-        if (autoplay) startAudioPlayback();
+        if (autoplay) {
+          startAudioPlayback();
+        } else {
+          audio.load();
+        }
         preloadNextTrack(getNextTrackForAutoAdvance(nextTrack));
       }
     } else {
@@ -1356,6 +1392,8 @@
       clipRafId = null;
     }
     activeClipEnd = null;
+    pendingClipEnd = null;
+    pendingClipOnDone = null;
   }
 
   function stopWeakDrill() {
@@ -1419,19 +1457,33 @@
     const [clipStart, clipEnd] = getClipBounds(item, mode);
 
     const isSameTrack = audio.getAttribute("data-track-id") === item.trackId && audio.readyState >= 1;
-    if (!isSameTrack) {
-      await selectTrack(item.trackId, { autoplay: false, seekTo: clipStart });
+    if (isSameTrack) {
+      audio.currentTime = clamp(clipStart, 0, getCurrentDuration() || clipStart);
+      applyPlaybackRate(state.playbackRate);
+      startAudioPlayback();
+      startClipWatcher(clipEnd, onDone);
+      return;
+    }
+
+    if (appMode === "server" || canUseSwAudio()) {
+      // Synchronous src switch + play so iOS Safari preserves user gesture
+      pendingClipEnd = clipEnd;
+      pendingClipOnDone = onDone;
+      selectTrack(item.trackId, { autoplay: true, seekTo: clipStart });
+      return;
+    }
+
+    await selectTrack(item.trackId, { autoplay: false, seekTo: clipStart });
+    if (mySeq !== clipPlaySeq) return;
+    if (audio.readyState < 1) {
+      await new Promise((resolve) => {
+        const onMeta = () => {
+          audio.removeEventListener("loadedmetadata", onMeta);
+          resolve();
+        };
+        audio.addEventListener("loadedmetadata", onMeta);
+      });
       if (mySeq !== clipPlaySeq) return;
-      if (audio.readyState < 1) {
-        await new Promise((resolve) => {
-          const onMeta = () => {
-            audio.removeEventListener("loadedmetadata", onMeta);
-            resolve();
-          };
-          audio.addEventListener("loadedmetadata", onMeta);
-        });
-        if (mySeq !== clipPlaySeq) return;
-      }
     }
 
     audio.currentTime = clamp(clipStart, 0, getCurrentDuration() || clipStart);
@@ -1920,11 +1972,22 @@
         pendingSeekTime = null;
         audio.currentTime = target;
       }
+      if (pendingClipEnd !== null) {
+        const endVal = pendingClipEnd;
+        const doneCb = pendingClipOnDone;
+        pendingClipEnd = null;
+        pendingClipOnDone = null;
+        startClipWatcher(endVal, doneCb);
+      }
       renderScrubberTicks();
       renderScrubberPins();
       renderAbControls();
       updateScrubberUI();
       renderTrackList();
+    });
+
+    audio.addEventListener("playing", () => {
+      applyPlaybackRate(state.playbackRate);
     });
 
     audio.addEventListener("play", () => {
@@ -1933,7 +1996,7 @@
       renderTrackList();
       startAbWatcher();
       const cur = getCurrentTrack();
-      if (cur && appMode === "offline") {
+      if (cur && appMode === "offline" && !canUseSwAudio()) {
         preloadNextTrack(getNextTrackForAutoAdvance(cur));
       }
     });
@@ -2719,6 +2782,17 @@
       renderQuizAll();
       showImportView(false);
       renderTrackList();
+    }
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (appMode === "offline" && audio.paused && library.tracks.length > 0) {
+          const cur = getCurrentTrack();
+          if (cur && (audio.getAttribute("src") || "").startsWith("blob:")) {
+            selectTrack(cur.id, { autoplay: false });
+          }
+        }
+      });
     }
   }
 
