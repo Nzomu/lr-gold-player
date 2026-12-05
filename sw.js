@@ -1,4 +1,4 @@
-const CACHE_NAME = "lr-gold-shell-v5";
+const CACHE_NAME = "lr-gold-shell-v6";
 const IDB_NAME = "lr_gold_offline_v1";
 const IDB_STORE_TRACKS = "tracks";
 const SW_RANGE_CHUNK_BYTES = 1048576; // 1 MB cap for open-ended Range requests

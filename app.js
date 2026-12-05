@@ -556,8 +556,32 @@
     }
     const p = audio.play();
     if (p && typeof p.catch === "function") {
-      p.catch((err) => {
+      p.catch(async (err) => {
         if (err && err.name === "AbortError") return;
+        const src = audio.getAttribute("src") || "";
+        const cur = getCurrentTrack();
+        if (
+          appMode === "offline" &&
+          src.includes("/local-audio/") &&
+          cur &&
+          window.OfflineStore &&
+          err &&
+          err.name === "NotSupportedError"
+        ) {
+          try {
+            const blob = await window.OfflineStore.getTrackBlob(cur.id);
+            if (blob) {
+              if (currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
+              currentBlobUrl = URL.createObjectURL(blob);
+              pendingSeekTime = getTrackState(cur.id).position || 0;
+              audio.setAttribute("data-track-id", cur.id);
+              audio.src = currentBlobUrl;
+              applyPlaybackRate(state.playbackRate);
+              await audio.play();
+              return;
+            }
+          } catch (_) {}
+        }
         console.error("Audio play failed:", err);
         const code = err && err.name ? err.name : "Error";
         showNotice(`再生できませんでした（${code}）。もう一度再生ボタンを押すか、設定から音声を再取り込みしてください。`, 5000);
@@ -2788,7 +2812,8 @@
       navigator.serviceWorker.addEventListener("controllerchange", () => {
         if (appMode === "offline" && audio.paused && library.tracks.length > 0) {
           const cur = getCurrentTrack();
-          if (cur && (audio.getAttribute("src") || "").startsWith("blob:")) {
+          if (cur) {
+            audio.removeAttribute("data-track-id");
             selectTrack(cur.id, { autoplay: false });
           }
         }
